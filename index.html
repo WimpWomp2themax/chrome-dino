@@ -1,0 +1,189 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Dino</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#f7f7f7;touch-action:none;-webkit-user-select:none;user-select:none}
+  canvas{display:block}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+"use strict";
+const cv = document.getElementById("c"), cx = cv.getContext("2d");
+let W, H, S, WS, GY, GYs;          // px sizes + S-unit (logical) sizes
+let bgNow = "#f7f7f7", fgNow = "#535353";
+
+function resize(){
+  const d = Math.min(devicePixelRatio || 1, 3);
+  W = innerWidth; H = innerHeight;
+  cv.width = W * d; cv.height = H * d;
+  cv.style.width = W + "px"; cv.style.height = H + "px";
+  cx.setTransform(d, 0, 0, d, 0, 0);
+  S = Math.max(2, Math.round(W / 200));
+  WS = W / S; GY = Math.round(H * 0.72); GYs = GY / S;
+}
+addEventListener("resize", resize);
+resize();
+
+const DINO = { w: 22, h: 24 };
+const GRAV = 2200, JUMP = -440, JUMPCUT = -180;
+let dino, obstacles, clouds, bumps, speed, score, hi, dead, firstDelay, gap;
+
+try { hi = +localStorage.getItem("dinoHi") || 0; } catch (e) { hi = 0; }
+
+function reset(){
+  dino = { x: Math.round(WS * 0.08), y: GYs - DINO.h, vy: 0, ground: true, frame: 0, ft: 0 };
+  obstacles = []; clouds = []; bumps = [];
+  for (let i = 0; i < 3; i++) clouds.push({ x: Math.random() * WS, y: 15 + Math.random() * GYs * 0.45, s: 2 + Math.random() * 2 });
+  for (let x = 10; x < WS; x += 30 + Math.random() * 40) bumps.push({ x, w: 4 + Math.random() * 10 });
+  speed = 300; score = 0; dead = false; firstDelay = 1.5; gap = nextGap();
+}
+
+function nextGap(){ return Math.max(340, speed * (0.6 + Math.random() * 0.8)); }
+
+function spawn(first){
+  const n = 1 + (Math.random() * 3 | 0);
+  const parts = [];
+  for (let i = 0; i < n; i++) parts.push({ dx: i * 13, h: 16 + (Math.random() * 14 | 0) });
+  obstacles.push({ x: first ? WS + 300 : WS + 12, parts, w: (n - 1) * 13 + 5 });
+  gap = nextGap();
+}
+
+function overlap(a, b){
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function die(){
+  dead = true;
+  if (score > hi){ hi = Math.floor(score); try { localStorage.setItem("dinoHi", hi); } catch (e) {} }
+}
+
+function step(dt){
+  speed = Math.min(700, speed + 9 * dt);
+  score += dt * speed / 30;
+  if (!dino.ground){
+    dino.vy += GRAV * dt;
+    dino.y += dino.vy * dt;
+    if (dino.y >= GYs - DINO.h){ dino.y = GYs - DINO.h; dino.vy = 0; dino.ground = true; }
+  } else if ((dino.ft += dt) > 0.09){ dino.ft = 0; dino.frame ^= 1; }
+  for (const o of obstacles) o.x -= speed * dt;
+  if (obstacles[0] && obstacles[0].x < -30) obstacles.shift();
+  const last = obstacles[obstacles.length - 1];
+  if (!last){ if ((firstDelay -= dt) <= 0) spawn(true); }
+  else if (WS - last.x >= gap) spawn(false);
+  for (const c of clouds){
+    c.x -= speed * 0.2 * dt;
+    if (c.x < -20){ c.x = WS + Math.random() * 30; c.y = 15 + Math.random() * GYs * 0.45; c.s = 2 + Math.random() * 2; }
+  }
+  for (const b of bumps) b.x -= speed * dt;
+  if (bumps[0] && bumps[0].x < -20) bumps.shift();
+  const lb = bumps[bumps.length - 1];
+  if (!lb || lb.x < WS - 60) bumps.push({ x: WS + Math.random() * 20, w: 4 + Math.random() * 10 });
+  const box = { x: dino.x + 2, y: dino.y + 2, w: 18, h: 20 };
+  for (const o of obstacles) for (const p of o.parts)
+    if (overlap(box, { x: o.x + p.dx, y: GYs - p.h, w: 5, h: p.h })) return die();
+}
+
+function draw(){
+  const night = Math.floor(score / 500) % 2 === 1;
+  bgNow = night ? "#101216" : "#f7f7f7";
+  fgNow = night ? "#e8e8e8" : "#535353";
+  cx.fillStyle = bgNow; cx.fillRect(0, 0, W, H);
+  cx.fillStyle = fgNow; cx.globalAlpha = 0.35;
+  for (const c of clouds){
+    const r = (a, b, w, h) => cx.fillRect((c.x + a) * S, (c.y + b) * S, w * S, h * S);
+    r(0, 3, 16, 4); r(4, 0, 8, 4); r(11, 1, 6, 6);
+  }
+  cx.globalAlpha = 1;
+  cx.fillStyle = fgNow;
+  cx.fillRect(0, GY, W, 2 * S);
+  for (const b of bumps) cx.fillRect(b.x * S, GY + 3 * S, b.w * S, 2 * S);
+  for (const o of obstacles) for (const p of o.parts) cactus(o.x + p.dx, p.h);
+  dinoDraw();
+  cx.fillStyle = fgNow;
+  cx.font = 10 * S + 'px "Courier New", monospace';
+  cx.textAlign = "right";
+  const pad = n => String(n).padStart(5, "0");
+  cx.fillText(pad(Math.floor(score)) + (hi ? "  HI " + pad(hi) : ""), W - 10 * S, 16 * S);
+  if (dead){
+    cx.textAlign = "center";
+    cx.font = 12 * S + 'px "Courier New", monospace';
+    cx.fillText("G A M E  O V E R", W / 2, H * 0.32);
+    cx.font = 6 * S + 'px "Courier New", monospace';
+    cx.fillText("tap to play again", W / 2, H * 0.32 + 12 * S);
+  }
+}
+
+function cactus(px, h){
+  const r = (a, b, w, hh) => cx.fillRect(a * S, b * S, w * S, hh * S);
+  const gy = GYs;
+  r(px, gy - h, 5, h);
+  r(px - 3, gy - h * 0.6, 3, 3);
+  r(px - 3, gy - h * 0.6 - 6, 3, 7);
+  r(px + 5, gy - h * 0.45, 3, 3);
+  r(px + 8, gy - h * 0.45 - 5, 3, 6);
+}
+
+function dinoDraw(){
+  const x = dino.x, y = dino.y;
+  const r = (a, b, w, h) => cx.fillRect((x + a) * S, (y + b) * S, w * S, h * S);
+  r(0, 8, 6, 5);   // tail
+  r(4, 9, 12, 8);  // body
+  r(12, 0, 10, 8); // head
+  r(13, 12, 3, 2); // arm
+  cx.fillStyle = bgNow; r(18, 2, 2, 2); r(20, 5, 2, 2); cx.fillStyle = fgNow; // eye + mouth
+  if (!dino.ground){ r(5, 17, 4, 5); r(13, 17, 4, 5); }
+  else if (dino.frame === 0){ r(5, 17, 4, 6); r(13, 17, 4, 7); r(13, 23, 6, 1); }
+  else { r(5, 17, 4, 7); r(13, 17, 4, 6); r(5, 23, 6, 1); }
+}
+
+function press(){
+  if (dead){ reset(); return; }
+  if (dino.ground){ dino.ground = false; dino.vy = JUMP; }
+}
+function release(){ if (!dead && dino.vy < JUMPCUT) dino.vy = JUMPCUT; }
+
+addEventListener("pointerdown", e => { if (e.button) return; e.preventDefault(); press(); });
+addEventListener("pointerup", release);
+addEventListener("pointercancel", release);
+addEventListener("keydown", e => {
+  if (e.code === "Space" || e.code === "ArrowUp"){ e.preventDefault(); if (!e.repeat) press(); }
+});
+addEventListener("keyup", e => { if (e.code === "Space" || e.code === "ArrowUp") release(); });
+addEventListener("contextmenu", e => e.preventDefault());
+
+let lastT = performance.now();
+function loop(now){
+  const dt = Math.min((now - lastT) / 1000, 0.05);
+  lastT = now;
+  if (!dead) step(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+reset();
+
+// self-check: open with ?test=1 to run asserts in the console
+if (location.search.indexOf("test") >= 0){
+  const out = [];
+  dino.ground = false; dino.vy = JUMP; let top = 0;
+  for (let i = 0; i < 400; i++){
+    dino.vy += GRAV / 60; dino.y += dino.vy / 60;
+    top = Math.max(top, GYs - DINO.h - dino.y);
+    if (dino.y >= GYs - DINO.h) break;
+  }
+  out.push(["jump clears tallest cactus", top > 32, top.toFixed(1)]);
+  speed = 700;
+  out.push(["spawn gap >= 340", Array.from({ length: 200 }, () => nextGap()).every(g => g >= 340), ""]);
+  out.push(["aabb", overlap({ x: 0, y: 0, w: 5, h: 5 }, { x: 3, y: 3, w: 5, h: 5 }) && !overlap({ x: 0, y: 0, w: 5, h: 5 }, { x: 6, y: 6, w: 5, h: 5 }), ""]);
+  for (const [name, ok, info] of out) console.log(ok ? "PASS" : "FAIL", name, info);
+  reset();
+}
+
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
